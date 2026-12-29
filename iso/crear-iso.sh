@@ -1,5 +1,5 @@
 #!/bin/bash
-# Rehace un ISO de Android para PC (Bliss OS Go) como Vidrio OS.
+# Rehace un ISO de Android para PC (Bliss OS Go) como Black Wolf OS.
 # Uso: sudo iso/crear-iso.sh entrada.iso salida.iso
 set -euo pipefail
 [ $# -eq 2 ] && [ "$(id -u)" = 0 ] || { echo "Uso: sudo $0 entrada.iso salida.iso"; exit 2; }
@@ -30,6 +30,19 @@ poner() { # origen destino
 
 echo "3/6 Poniendo Vidrio y quitando lo que sobra"
 poner "$AQUI/Vidrio.apk" "$S/priv-app/Vidrio/Vidrio.apk"
+for k in "$AQUI"/extra/*.apk; do
+  [ -f "$k" ] || continue
+  n=$(basename "$k" .apk)
+  if find "$R" -xdev -type d -iname "$n*" | grep -q .; then echo "   ya venía: $n"; continue; fi
+  poner "$k" "$S/app/$n/$n.apk"; echo "   añadida: $n"
+  t=$(mktemp -d); unzip -q "$k" 'lib/x86_64/*' -d "$t" 2>/dev/null || true
+  for l in "$t"/lib/x86_64/*.so; do
+    [ -f "$l" ] || continue
+    poner "$l" "$S/app/$n/lib/x86_64/$(basename "$l")"; chmod 755 "$S/app/$n/lib"
+    [ -z "$E" ] || setfattr -n security.selinux -v "$E" "$S/app/$n/lib"
+  done
+  rm -rf "$t"
+done
 for a in Email Exchange2 EasterEgg PhotoTable BasicDreams LiveWallpapersPicker Stk Traceur PrintSpooler PrintRecommendationService BuiltInPrintService WallpaperBackup; do
   for d in "$S" "$R/system_ext" "$S/system_ext" "$R/product" "$S/product"; do
     for t in app priv-app; do
@@ -40,8 +53,8 @@ done
 hay=0
 while IFS= read -r b; do cat "$AQUI/bootanimation.zip" > "$b"; hay=1; done < <(find "$R" -xdev -type f -name 'bootanimation*.zip')
 [ $hay = 1 ] || poner "$AQUI/bootanimation.zip" "$S/media/bootanimation.zip"
-sed -i 's/^ro\.build\.display\.id=.*/ro.build.display.id=Vidrio OS 0.1/' "$S/build.prop"
-printf '\n# Vidrio OS\nro.vidrio.version=0.1\nro.config.low_ram=true\n' >> "$S/build.prop"
+sed -i 's/^ro\.build\.display\.id=.*/ro.build.display.id=Black Wolf OS 0.1/' "$S/build.prop"
+printf '\n# Black Wolf OS\nro.blackwolf.version=0.1\nro.config.low_ram=true\n' >> "$S/build.prop"
 
 "$AQUI/surface3.sh" "$R" | tee "$SALIDA.surface3.txt"
 
@@ -55,7 +68,7 @@ rm -rf "$OBRA/nuevo"
 echo "5/6 Creando el ISO"
 CAMBIOS=(-map "$OBRA/$IMAGEN" "/$IMAGEN"); mkdir "$OBRA/menus"; n=0
 while IFS= read -r c; do
-  n=$((n+1)); sed -E "/menuentry|menu title|submenu|^ *set title/I s/Bliss[- ]?OS/Vidrio OS/g" "$OBRA/iso/$c" > "$OBRA/menus/$n"
+  n=$((n+1)); sed -E "/menuentry|menu title|submenu|^ *set title/I s/Bliss[- ]?OS/Black Wolf OS/g" "$OBRA/iso/$c" > "$OBRA/menus/$n"
   cmp -s "$OBRA/iso/$c" "$OBRA/menus/$n" || CAMBIOS+=(-map "$OBRA/menus/$n" "/$c")
 done < <(cd "$OBRA/iso" && find . -type f -name '*.cfg' | sed 's|^\./||')
 rm -f "$SALIDA"
@@ -68,7 +81,7 @@ if ! xorriso -indev "$ENTRADA" -outdev "$SALIDA" -boot_image any replay "${CAMBI
   VOL=$(xorriso -indev "$ENTRADA" -pvd_info 2>/dev/null | sed -n "s/^Volume Id *: *//p" | tr -d "'")
   mv "$OBRA/$IMAGEN" "$OBRA/iso/$IMAGEN"
   for k in $(seq 5 3 $((${#CAMBIOS[@]} - 1))); do cp "${CAMBIOS[$((k-1))]}" "$OBRA/iso${CAMBIOS[$k]}"; done
-  xorriso -as mkisofs -iso-level 3 -R -J -joliet-long -V "${VOL:-VIDRIOOS}" -e "$EFI" -no-emul-boot -isohybrid-gpt-basdat \
+  xorriso -as mkisofs -iso-level 3 -R -J -joliet-long -V "${VOL:-BLACKWOLFOS}" -e "$EFI" -no-emul-boot -isohybrid-gpt-basdat \
     -o "$SALIDA" "$OBRA/iso" > "$OBRA/registro" 2>&1 || { tail -5 "$OBRA/registro"; falla "no se pudo crear el ISO"; }
 fi
 [ -s "$SALIDA" ] || falla "no se creó el ISO"

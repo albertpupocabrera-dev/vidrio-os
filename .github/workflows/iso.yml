@@ -1,4 +1,4 @@
-name: Crear el ISO de Vidrio OS
+name: Crear el ISO de Black Wolf OS
 on:
   workflow_dispatch:
     inputs:
@@ -29,21 +29,27 @@ jobs:
           curl -fL --retry 5 -o "$BASE" "$SITIO/$BASE"
           curl -fL --retry 5 -o suma "$SITIO/$BASE.sha256"
           echo "$(grep -oiE '[0-9a-f]{64}' suma | head -1)  $BASE" | sha256sum -c -
-      - name: Crear Vidrio OS
+      - name: Descargar Aurora Store de F-Droid
         run: |
-          sudo iso/crear-iso.sh "$BASE" VidrioOS-0.1.iso
+          V=$(curl -fsSL --retry 5 https://f-droid.org/api/v1/packages/com.aurora.store | jq -r .suggestedVersionCode)
+          mkdir -p iso/extra
+          curl -fL --retry 5 -o iso/extra/AuroraStore.apk "https://f-droid.org/repo/com.aurora.store_$V.apk"
+          unzip -tq iso/extra/AuroraStore.apk
+      - name: Crear Black Wolf OS
+        run: |
+          sudo iso/crear-iso.sh "$BASE" BlackWolfOS-0.1.iso
           rm -f "$BASE"
-          { echo '```'; cat VidrioOS-0.1.iso.surface3.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '```'; cat BlackWolfOS-0.1.iso.surface3.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Arrancarlo en un PC virtual con 2 GB
         continue-on-error: true
-        run: sudo iso/probar.sh VidrioOS-0.1.iso capturas 10
+        run: sudo iso/probar.sh BlackWolfOS-0.1.iso capturas 10
       - uses: actions/upload-artifact@v4
         with:
-          name: VidrioOS-0.1
+          name: BlackWolfOS-0.1
           path: |
-            VidrioOS-0.1.iso
-            VidrioOS-0.1.iso.sha256
-            VidrioOS-0.1.iso.surface3.txt
+            BlackWolfOS-0.1.iso
+            BlackWolfOS-0.1.iso.sha256
+            BlackWolfOS-0.1.iso.surface3.txt
           compression-level: 0
           retention-days: 14
       - uses: actions/upload-artifact@v4
