@@ -34,8 +34,8 @@ jobs:
         run: |
           V=$(curl -fsSL --retry 5 https://f-droid.org/api/v1/packages/com.aurora.store | jq -r .suggestedVersionCode)
           mkdir -p iso/extra
-          curl -fL --retry 5 -o iso/extra/AuroraStore.apk "https://f-droid.org/repo/com.aurora.store_$V.apk"
-          unzip -tq iso/extra/AuroraStore.apk
+          curl -fL --retry 5 -o iso/extra/com.aurora.store.apk "https://f-droid.org/repo/com.aurora.store_$V.apk"
+          unzip -tq iso/extra/com.aurora.store.apk
       - name: Crear Black Wolf OS
         run: |
           sudo iso/crear-iso.sh "$BASE" BlackWolfOS-0.1.iso

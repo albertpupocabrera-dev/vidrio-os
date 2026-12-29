@@ -4,8 +4,8 @@
 set -euo pipefail
 [ $# -eq 2 ] && [ "$(id -u)" = 0 ] || { echo "Uso: sudo $0 entrada.iso salida.iso"; exit 2; }
 ENTRADA=$(realpath "$1"); SALIDA=$(realpath -m "$2"); AQUI=$(cd "$(dirname "$0")" && pwd)
-OBRA=$(mktemp -d "$(dirname "$SALIDA")/obra.XXXX"); mkdir "$OBRA"/{iso,original,nuevo,revision}
-limpiar() { for m in revision original; do umount "$OBRA/$m" 2>/dev/null || true; done; rm -rf "$OBRA"; }
+OBRA=$(mktemp -d "$(dirname "$SALIDA")/obra.XXXX"); mkdir "$OBRA"/{iso,original,nuevo,revision,dentro}
+limpiar() { for m in dentro nuevo revision original; do umount "$OBRA/$m" 2>/dev/null || true; done; rm -rf "$OBRA"; }
 trap limpiar EXIT
 falla() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -20,11 +20,17 @@ xorriso -osirrox on -indev "$ENTRADA" -extract / "$OBRA/iso" >/dev/null 2>&1 || 
 IMAGEN=$(cd "$OBRA/iso" && ls system.efs system.sfs 2>/dev/null | head -1 || true)
 [ -n "$IMAGEN" ] || falla "no encuentro system.efs ni system.sfs"
 abrir "$OBRA/iso/$IMAGEN" "$OBRA/original"
-[ ! -f "$OBRA/original/system.img" ] || falla "esta imagen guarda un system.img anidado; no está admitida"
+ANIDADA=; [ ! -f "$OBRA/original/system.img" ] || ANIDADA=1
 
 echo "2/6 Copiando el sistema"
-cp -a "$OBRA/original/." "$OBRA/nuevo/"
-chown --reference="$OBRA/original" "$OBRA/nuevo"; chmod --reference="$OBRA/original" "$OBRA/nuevo"
+if [ $ANIDADA ]; then
+  # Bliss guarda el sistema en un system.img (ext4): se cambia una copia, que conserva permisos y etiquetas.
+  mkdir "$OBRA/caja"; cp -a --sparse=always "$OBRA/original/." "$OBRA/caja/"
+  mount -o loop,rw "$OBRA/caja/system.img" "$OBRA/nuevo" || falla "no puedo abrir system.img para escribir"
+else
+  cp -a "$OBRA/original/." "$OBRA/nuevo/"
+  chown --reference="$OBRA/original" "$OBRA/nuevo"; chmod --reference="$OBRA/original" "$OBRA/nuevo"
+fi
 R="$OBRA/nuevo"; S="$R"; [ -d "$R/system/priv-app" ] && S="$R/system"
 [ -d "$S/priv-app" ] && [ -f "$S/build.prop" ] || falla "no parece un sistema Android"
 etiqueta() { getfattr --only-values -n security.selinux "$S/priv-app" 2>/dev/null | tr -d '\0' || true; }
@@ -61,20 +67,27 @@ while IFS= read -r b; do cat "$AQUI/bootanimation.zip" > "$b"; hay=1; done < <(f
 [ $hay = 1 ] || poner "$AQUI/bootanimation.zip" "$S/media/bootanimation.zip"
 sed -i 's/^ro\.build\.display\.id=.*/ro.build.display.id=Black Wolf OS 0.1/' "$S/build.prop"
 printf '\n# Black Wolf OS\nro.blackwolf.version=0.1\nro.config.low_ram=true\n' >> "$S/build.prop"
+[ -z "$E" ] || setfattr -n security.selinux -v "$E" "$S/build.prop" # sed -i crea un archivo nuevo, sin etiqueta
 
 "$AQUI/surface3.sh" "$R" | tee "$SALIDA.surface3.txt"
 
 echo "4/6 Comprimiendo el sistema"
+FUENTE="$OBRA/nuevo"
+if [ $ANIDADA ]; then
+  fstrim "$OBRA/nuevo" 2>/dev/null || true # lo borrado no debe ocupar sitio en el ISO
+  umount "$OBRA/nuevo"; FUENTE="$OBRA/caja"
+  e2fsck -fn "$OBRA/caja/system.img" >/dev/null 2>&1 || falla "system.img quedó dañado"
+fi
 case $IMAGEN in
-  *.efs) mkfs.erofs -zlz4hc "$OBRA/$IMAGEN" "$OBRA/nuevo" >/dev/null ;;
-  *.sfs) mksquashfs "$OBRA/nuevo" "$OBRA/$IMAGEN" -comp gzip -noappend -quiet -no-progress ;;
+  *.efs) mkfs.erofs -zlz4hc -C65536 "$OBRA/$IMAGEN" "$FUENTE" >/dev/null ;;
+  *.sfs) mksquashfs "$FUENTE" "$OBRA/$IMAGEN" -comp gzip -noappend -quiet -no-progress ;;
 esac
-rm -rf "$OBRA/nuevo"
+rm -rf "$FUENTE"
 
 echo "5/6 Creando el ISO"
 CAMBIOS=(-map "$OBRA/$IMAGEN" "/$IMAGEN"); mkdir "$OBRA/menus"; n=0
 while IFS= read -r c; do
-  n=$((n+1)); sed -E "/menuentry|menu title|submenu|^ *set title/I s/Bliss[- ]?OS/Black Wolf OS/g" "$OBRA/iso/$c" > "$OBRA/menus/$n"
+  n=$((n+1)); sed -E "/menuentry|menu title|menu label|submenu|^[[:space:]]*set title/I s/Bliss[- ]?OS/Black Wolf OS/g" "$OBRA/iso/$c" > "$OBRA/menus/$n"
   cmp -s "$OBRA/iso/$c" "$OBRA/menus/$n" || CAMBIOS+=(-map "$OBRA/menus/$n" "/$c")
 done < <(cd "$OBRA/iso" && find . -type f -name '*.cfg' | sed 's|^\./||')
 rm -f "$SALIDA"
@@ -96,7 +109,9 @@ echo "6/6 Revisando"
 umount "$OBRA/original"; rm -rf "$OBRA/iso"; mkdir "$OBRA/iso"
 xorriso -osirrox on -indev "$SALIDA" -extract "/$IMAGEN" "$OBRA/iso/$IMAGEN" >/dev/null 2>&1
 abrir "$OBRA/iso/$IMAGEN" "$OBRA/revision"
-V=$(find "$OBRA/revision" -name Vidrio.apk | head -1)
+D="$OBRA/revision"
+if [ $ANIDADA ]; then D="$OBRA/dentro"; mount -o loop,ro "$OBRA/revision/system.img" "$D" || falla "no puedo abrir el system.img nuevo"; fi
+V=$(find "$D" -name Vidrio.apk | head -1)
 cmp "$V" "$AQUI/Vidrio.apk" || falla "Vidrio no quedó bien dentro"
 [ -z "$E" ] || [ "$(getfattr --only-values -n security.selinux "$V" | tr -d '\0')" = "$E" ] || falla "etiquetas de seguridad"
 xorriso -indev "$SALIDA" -report_el_torito plain 2>/dev/null | grep -q UEFI || falla "el ISO no arranca en UEFI"
