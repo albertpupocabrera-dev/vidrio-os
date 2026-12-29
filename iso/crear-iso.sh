@@ -9,11 +9,17 @@ limpiar() { for m in revision original; do umount "$OBRA/$m" 2>/dev/null || true
 trap limpiar EXIT
 falla() { echo "ERROR: $*" >&2; exit 1; }
 
+abrir() { # imagen carpeta
+  mount -o loop,ro "$1" "$2" 2>/dev/null && return
+  case $1 in *.efs) erofsfuse "$1" "$2" >/dev/null 2>&1 && mountpoint -q "$2" && return ;; esac
+  falla "no puedo abrir $(basename "$1")"
+}
+
 echo "1/6 Abriendo la imagen"
 xorriso -osirrox on -indev "$ENTRADA" -extract / "$OBRA/iso" >/dev/null 2>&1 || falla "no puedo leer el ISO"
 IMAGEN=$(cd "$OBRA/iso" && ls system.efs system.sfs 2>/dev/null | head -1 || true)
 [ -n "$IMAGEN" ] || falla "no encuentro system.efs ni system.sfs"
-mount -o loop,ro "$OBRA/iso/$IMAGEN" "$OBRA/original"
+abrir "$OBRA/iso/$IMAGEN" "$OBRA/original"
 [ ! -f "$OBRA/original/system.img" ] || falla "esta imagen guarda un system.img anidado; no está admitida"
 
 echo "2/6 Copiando el sistema"
@@ -22,7 +28,7 @@ chown --reference="$OBRA/original" "$OBRA/nuevo"; chmod --reference="$OBRA/origi
 R="$OBRA/nuevo"; S="$R"; [ -d "$R/system/priv-app" ] && S="$R/system"
 [ -d "$S/priv-app" ] && [ -f "$S/build.prop" ] || falla "no parece un sistema Android"
 etiqueta() { getfattr --only-values -n security.selinux "$S/priv-app" 2>/dev/null | tr -d '\0' || true; }
-E=$(etiqueta)
+E=$(etiqueta); echo "   etiqueta de seguridad: ${E:-ninguna}"
 poner() { # origen destino
   install -D -o 0 -g 0 -m 644 "$1" "$2"; chmod 755 "$(dirname "$2")"
   [ -z "$E" ] || setfattr -n security.selinux -v "$E" "$2" "$(dirname "$2")"
@@ -89,7 +95,7 @@ fi
 echo "6/6 Revisando"
 umount "$OBRA/original"; rm -rf "$OBRA/iso"; mkdir "$OBRA/iso"
 xorriso -osirrox on -indev "$SALIDA" -extract "/$IMAGEN" "$OBRA/iso/$IMAGEN" >/dev/null 2>&1
-mount -o loop,ro "$OBRA/iso/$IMAGEN" "$OBRA/revision"
+abrir "$OBRA/iso/$IMAGEN" "$OBRA/revision"
 V=$(find "$OBRA/revision" -name Vidrio.apk | head -1)
 cmp "$V" "$AQUI/Vidrio.apk" || falla "Vidrio no quedó bien dentro"
 [ -z "$E" ] || [ "$(getfattr --only-values -n security.selinux "$V" | tr -d '\0')" = "$E" ] || falla "etiquetas de seguridad"

@@ -22,8 +22,9 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           sudo apt-get update -q
-          sudo apt-get install -y -q xorriso squashfs-tools erofs-utils attr qemu-system-x86 ovmf socat imagemagick "linux-modules-extra-$(uname -r)"
-          sudo modprobe erofs
+          sudo apt-get install -y -q xorriso squashfs-tools erofs-utils attr qemu-system-x86 ovmf socat imagemagick erofsfuse
+          sudo modprobe erofs || sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" || true
+          sudo modprobe erofs || echo "Sin erofs en el núcleo: se usará erofsfuse"
       - name: Descargar Android para PC y comprobarlo
         run: |
           curl -fL --retry 5 -o "$BASE" "$SITIO/$BASE"
