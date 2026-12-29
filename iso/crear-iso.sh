@@ -62,6 +62,15 @@ for a in Email Exchange2 EasterEgg PhotoTable BasicDreams LiveWallpapersPicker S
     done
   done
 done
+# Provision (el asistente inicial) empata con Vidrio y Android preguntaría cuál abrir. Lo único que hace es
+# marcar el equipo como configurado: se quita y lo marca init.sh al terminar cada arranque.
+I="$S/etc/init.sh"; P=$(find "$R" -xdev -type d -path '*/priv-app/Provision' | head -1)
+if [ -n "$P" ]; then
+  grep -q '^function do_bootcomplete()' "$I" || falla "init.sh ha cambiado: no puedo quitar Provision"
+  awk '{print} /^function do_bootcomplete\(\)/{f=1} f&&/^{/{print "\tsettings put global device_provisioned 1\n\tsettings put secure user_setup_complete 1"; f=0}' "$I" > "$OBRA/init.sh"
+  grep -q device_provisioned "$OBRA/init.sh" && bash -n "$OBRA/init.sh" || falla "no pude cambiar init.sh"
+  cat "$OBRA/init.sh" > "$I"; rm -rf "$P"; echo "   quitada: Provision"
+fi
 hay=0
 while IFS= read -r b; do cat "$AQUI/bootanimation.zip" > "$b"; hay=1; done < <(find "$R" -xdev -type f -name 'bootanimation*.zip')
 [ $hay = 1 ] || poner "$AQUI/bootanimation.zip" "$S/media/bootanimation.zip"
