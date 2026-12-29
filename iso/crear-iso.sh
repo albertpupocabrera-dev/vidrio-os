@@ -1,0 +1,85 @@
+#!/bin/bash
+# Rehace un ISO de Android para PC (Bliss OS Go) como Vidrio OS.
+# Uso: sudo iso/crear-iso.sh entrada.iso salida.iso
+set -euo pipefail
+[ $# -eq 2 ] && [ "$(id -u)" = 0 ] || { echo "Uso: sudo $0 entrada.iso salida.iso"; exit 2; }
+ENTRADA=$(realpath "$1"); SALIDA=$(realpath -m "$2"); AQUI=$(cd "$(dirname "$0")" && pwd)
+OBRA=$(mktemp -d "$(dirname "$SALIDA")/obra.XXXX"); mkdir "$OBRA"/{iso,original,nuevo,revision}
+limpiar() { for m in revision original; do umount "$OBRA/$m" 2>/dev/null || true; done; rm -rf "$OBRA"; }
+trap limpiar EXIT
+falla() { echo "ERROR: $*" >&2; exit 1; }
+
+echo "1/6 Abriendo la imagen"
+xorriso -osirrox on -indev "$ENTRADA" -extract / "$OBRA/iso" >/dev/null 2>&1 || falla "no puedo leer el ISO"
+IMAGEN=$(cd "$OBRA/iso" && ls system.efs system.sfs 2>/dev/null | head -1 || true)
+[ -n "$IMAGEN" ] || falla "no encuentro system.efs ni system.sfs"
+mount -o loop,ro "$OBRA/iso/$IMAGEN" "$OBRA/original"
+[ ! -f "$OBRA/original/system.img" ] || falla "esta imagen guarda un system.img anidado; no está admitida"
+
+echo "2/6 Copiando el sistema"
+cp -a "$OBRA/original/." "$OBRA/nuevo/"
+chown --reference="$OBRA/original" "$OBRA/nuevo"; chmod --reference="$OBRA/original" "$OBRA/nuevo"
+R="$OBRA/nuevo"; S="$R"; [ -d "$R/system/priv-app" ] && S="$R/system"
+[ -d "$S/priv-app" ] && [ -f "$S/build.prop" ] || falla "no parece un sistema Android"
+etiqueta() { getfattr --only-values -n security.selinux "$S/priv-app" 2>/dev/null | tr -d '\0' || true; }
+E=$(etiqueta)
+poner() { # origen destino
+  install -D -o 0 -g 0 -m 644 "$1" "$2"; chmod 755 "$(dirname "$2")"
+  [ -z "$E" ] || setfattr -n security.selinux -v "$E" "$2" "$(dirname "$2")"
+}
+
+echo "3/6 Poniendo Vidrio y quitando lo que sobra"
+poner "$AQUI/Vidrio.apk" "$S/priv-app/Vidrio/Vidrio.apk"
+for a in Email Exchange2 EasterEgg PhotoTable BasicDreams LiveWallpapersPicker Stk Traceur PrintSpooler PrintRecommendationService BuiltInPrintService WallpaperBackup; do
+  for d in "$S" "$R/system_ext" "$S/system_ext" "$R/product" "$S/product"; do
+    for t in app priv-app; do
+      if [ -d "$d/$t/$a" ] && [ ! -L "$d" ]; then rm -rf "${d:?}/$t/$a"; echo "   quitada: $a"; fi
+    done
+  done
+done
+hay=0
+while IFS= read -r b; do cat "$AQUI/bootanimation.zip" > "$b"; hay=1; done < <(find "$R" -xdev -type f -name 'bootanimation*.zip')
+[ $hay = 1 ] || poner "$AQUI/bootanimation.zip" "$S/media/bootanimation.zip"
+sed -i 's/^ro\.build\.display\.id=.*/ro.build.display.id=Vidrio OS 0.1/' "$S/build.prop"
+printf '\n# Vidrio OS\nro.vidrio.version=0.1\nro.config.low_ram=true\n' >> "$S/build.prop"
+
+"$AQUI/surface3.sh" "$R" | tee "$SALIDA.surface3.txt"
+
+echo "4/6 Comprimiendo el sistema"
+case $IMAGEN in
+  *.efs) mkfs.erofs -zlz4hc "$OBRA/$IMAGEN" "$OBRA/nuevo" >/dev/null ;;
+  *.sfs) mksquashfs "$OBRA/nuevo" "$OBRA/$IMAGEN" -comp gzip -noappend -quiet -no-progress ;;
+esac
+rm -rf "$OBRA/nuevo"
+
+echo "5/6 Creando el ISO"
+CAMBIOS=(-map "$OBRA/$IMAGEN" "/$IMAGEN"); mkdir "$OBRA/menus"; n=0
+while IFS= read -r c; do
+  n=$((n+1)); sed -E "/menuentry|menu title|submenu|^ *set title/I s/Bliss[- ]?OS/Vidrio OS/g" "$OBRA/iso/$c" > "$OBRA/menus/$n"
+  cmp -s "$OBRA/iso/$c" "$OBRA/menus/$n" || CAMBIOS+=(-map "$OBRA/menus/$n" "/$c")
+done < <(cd "$OBRA/iso" && find . -type f -name '*.cfg' | sed 's|^\./||')
+rm -f "$SALIDA"
+if ! xorriso -indev "$ENTRADA" -outdev "$SALIDA" -boot_image any replay "${CAMBIOS[@]}" -commit > "$OBRA/registro" 2>&1; then
+  # El arranque original no se puede calcar: se rehace para UEFI, que es lo que usa la Surface.
+  echo "   rehaciendo el arranque UEFI"
+  rm -f "$SALIDA"
+  EFI=$(cd "$OBRA/iso" && find . -iname 'efi*.img' | sed 's|^\./||' | head -1)
+  [ -n "$EFI" ] || falla "no encuentro el arranque UEFI"
+  VOL=$(xorriso -indev "$ENTRADA" -pvd_info 2>/dev/null | sed -n "s/^Volume Id *: *//p" | tr -d "'")
+  mv "$OBRA/$IMAGEN" "$OBRA/iso/$IMAGEN"
+  for k in $(seq 5 3 $((${#CAMBIOS[@]} - 1))); do cp "${CAMBIOS[$((k-1))]}" "$OBRA/iso${CAMBIOS[$k]}"; done
+  xorriso -as mkisofs -iso-level 3 -R -J -joliet-long -V "${VOL:-VIDRIOOS}" -e "$EFI" -no-emul-boot -isohybrid-gpt-basdat \
+    -o "$SALIDA" "$OBRA/iso" > "$OBRA/registro" 2>&1 || { tail -5 "$OBRA/registro"; falla "no se pudo crear el ISO"; }
+fi
+[ -s "$SALIDA" ] || falla "no se creó el ISO"
+
+echo "6/6 Revisando"
+umount "$OBRA/original"; rm -rf "$OBRA/iso"; mkdir "$OBRA/iso"
+xorriso -osirrox on -indev "$SALIDA" -extract "/$IMAGEN" "$OBRA/iso/$IMAGEN" >/dev/null 2>&1
+mount -o loop,ro "$OBRA/iso/$IMAGEN" "$OBRA/revision"
+V=$(find "$OBRA/revision" -name Vidrio.apk | head -1)
+cmp "$V" "$AQUI/Vidrio.apk" || falla "Vidrio no quedó bien dentro"
+[ -z "$E" ] || [ "$(getfattr --only-values -n security.selinux "$V" | tr -d '\0')" = "$E" ] || falla "etiquetas de seguridad"
+xorriso -indev "$SALIDA" -report_el_torito plain 2>/dev/null | grep -q UEFI || falla "el ISO no arranca en UEFI"
+(cd "$(dirname "$SALIDA")" && sha256sum "$(basename "$SALIDA")" > "$(basename "$SALIDA").sha256")
+ls -lh "$SALIDA"

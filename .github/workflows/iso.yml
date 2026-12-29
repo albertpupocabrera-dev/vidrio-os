@@ -1,0 +1,54 @@
+name: Crear el ISO de Vidrio OS
+on:
+  workflow_dispatch:
+    inputs:
+      edicion:
+        description: Ligera sin Google, o con Google Play
+        type: choice
+        options: [libre, google]
+        default: libre
+permissions:
+  contents: read
+jobs:
+  iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      BASE: ${{ inputs.edicion == 'google' && 'Bliss-Go-v16.9.7-x86_64-OFFICIAL-gapps-20241012.iso' || 'Bliss-Go-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso' }}
+      SITIO: https://downloads.sourceforge.net/project/blissos-x86/Official/BlissOS16/${{ inputs.edicion == 'google' && 'Gapps' || 'FOSS' }}/Go
+    steps:
+      - uses: actions/checkout@v4
+      - name: Herramientas
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo apt-get update -q
+          sudo apt-get install -y -q xorriso squashfs-tools erofs-utils attr qemu-system-x86 ovmf socat imagemagick "linux-modules-extra-$(uname -r)"
+          sudo modprobe erofs
+      - name: Descargar Android para PC y comprobarlo
+        run: |
+          curl -fL --retry 5 -o "$BASE" "$SITIO/$BASE"
+          curl -fL --retry 5 -o suma "$SITIO/$BASE.sha256"
+          echo "$(grep -oiE '[0-9a-f]{64}' suma | head -1)  $BASE" | sha256sum -c -
+      - name: Crear Vidrio OS
+        run: |
+          sudo iso/crear-iso.sh "$BASE" VidrioOS-0.1.iso
+          rm -f "$BASE"
+          { echo '```'; cat VidrioOS-0.1.iso.surface3.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Arrancarlo en un PC virtual con 2 GB
+        continue-on-error: true
+        run: sudo iso/probar.sh VidrioOS-0.1.iso capturas 10
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VidrioOS-0.1
+          path: |
+            VidrioOS-0.1.iso
+            VidrioOS-0.1.iso.sha256
+            VidrioOS-0.1.iso.surface3.txt
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Capturas-del-arranque
+          path: capturas
+          if-no-files-found: warn
